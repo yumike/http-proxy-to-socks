@@ -48,17 +48,12 @@ function getFromRawHeaders(rawHeaders) {
   return headers;
 }
 
-function requestListener(getProxyInfo, request, response) {
+function requestListener(hostnamesToSkip, getProxyInfo, request, response) {
   logger.info(`request: ${request.url}`);
 
   const proxy = getProxyInfo();
   const ph = url.parse(request.url);
-
-  const socksAgentOptions = Object.assign({}, proxy, {
-    host: ph.hostname, port: ph.port,
-  });
-
-  const socksAgent = new SocksProxyAgent(socksAgentOptions);
+  const shouldProxy = !hostnamesToSkip || hostnamesToSkip.indexOf(ph.hostname.toLowerCase()) === -1;
 
   const options = {
     port: ph.port,
@@ -66,8 +61,17 @@ function requestListener(getProxyInfo, request, response) {
     method: request.method,
     path: ph.path,
     headers: getFromRawHeaders(request.rawHeaders),
-    agent: socksAgent,
   };
+
+  if (shouldProxy) {
+    const socksAgentOptions = Object.assign({}, proxy, {
+      host: ph.hostname, port: ph.port,
+    });
+
+    options.agent = new SocksProxyAgent(socksAgentOptions);
+  } else {
+    options.headers = request.headers;
+  }
 
   const proxyRequest = http.request(options);
 
@@ -147,6 +151,7 @@ function ProxyServer(options) {
   http.Server.call(this, () => { });
 
   this.proxyList = [];
+  this.hostnamesToSkip = (options.skip || '').split('|');
 
   if (options.socks) {
     // stand alone proxy loging
@@ -166,7 +171,7 @@ function ProxyServer(options) {
 
   this.addListener(
     'request',
-    requestListener.bind(null, () => randomElement(this.proxyList))
+    requestListener.bind(null, this.hostnamesToSkip, () => randomElement(this.proxyList))
   );
   this.addListener(
     'connect',
